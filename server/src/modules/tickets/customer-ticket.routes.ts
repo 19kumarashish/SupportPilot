@@ -50,24 +50,53 @@ customerTicketRouter.post("/", async (request, response) => {
     priority: body.data.priority,
   });
 
-  customerTicketRouter.get("/:id/attachments", async (request, response) => {
-    const customer = (request as CustomerAccessRequest).customer;
-    const params = z.object({ id: z.uuid() }).safeParse(request.params);
-    if (!customer || !params.success) throw new AppError(!customer ? 401 : 400, !customer ? "AUTHENTICATION_REQUIRED" : "VALIDATION_ERROR", "Invalid attachment request");
-    const ticket = await ticketRepository.findForCustomer(customer.organizationId, customer.id, params.data.id);
-    if (!ticket) throw new AppError(404, "TICKET_NOT_FOUND", "Ticket not found");
-    const result = await ticketAttachmentRepository.listInOrganization(
-      customer.organizationId,
-      params.data.id,
-      { page: 1, limit: 100 },
-    );
-    response.json({ success: true, data: { attachments: result.items.map(({ storageKey: _storageKey, ...attachment }) => attachment) } });
-  });
+  if (!ticket) throw new AppError(500, "TICKET_CREATION_FAILED", "Failed to create ticket");
+  void invalidateTenantAnalytics(customer.organizationId);
+  response.status(201).json({ success: true, data: { ticket } });
+});
 
-  customerTicketRouter.post("/:id/attachments", parseTicketAttachmentUpload, async (request, response) => {
+customerTicketRouter.get("/:id/attachments", async (request, response) => {
+  const customer = (request as CustomerAccessRequest).customer;
+  const params = z.object({ id: z.uuid() }).safeParse(request.params);
+  if (!customer || !params.success) {
+    throw new AppError(
+      !customer ? 401 : 400,
+      !customer ? "AUTHENTICATION_REQUIRED" : "VALIDATION_ERROR",
+      "Invalid attachment request",
+    );
+  }
+  const ticket = await ticketRepository.findForCustomer(
+    customer.organizationId,
+    customer.id,
+    params.data.id,
+  );
+  if (!ticket) throw new AppError(404, "TICKET_NOT_FOUND", "Ticket not found");
+  const result = await ticketAttachmentRepository.listInOrganization(
+    customer.organizationId,
+    params.data.id,
+    { page: 1, limit: 100 },
+  );
+  response.json({
+    success: true,
+    data: {
+      attachments: result.items.map(({ storageKey: _storageKey, ...attachment }) => attachment),
+    },
+  });
+});
+
+customerTicketRouter.post(
+  "/:id/attachments",
+  parseTicketAttachmentUpload,
+  async (request, response) => {
     const customer = (request as CustomerAccessRequest).customer;
     const params = z.object({ id: z.uuid() }).safeParse(request.params);
-    if (!customer || !params.success || !request.file) throw new AppError(!customer ? 401 : 400, !customer ? "AUTHENTICATION_REQUIRED" : "INVALID_ATTACHMENT_UPLOAD", "Invalid attachment upload");
+    if (!customer || !params.success || !request.file) {
+      throw new AppError(
+        !customer ? 401 : 400,
+        !customer ? "AUTHENTICATION_REQUIRED" : "INVALID_ATTACHMENT_UPLOAD",
+        "Invalid attachment upload",
+      );
+    }
     const attachment = await ticketAttachmentService.createForCustomer(
       customer.organizationId,
       params.data.id,
@@ -75,13 +104,26 @@ customerTicketRouter.post("/", async (request, response) => {
       request.file,
     );
     response.status(201).json({ success: true, data: { attachment } });
-  });
+  },
+);
 
-  customerTicketRouter.get("/:id/attachments/:attachmentId/download", async (request, response) => {
+customerTicketRouter.get(
+  "/:id/attachments/:attachmentId/download",
+  async (request, response) => {
     const customer = (request as CustomerAccessRequest).customer;
     const params = z.object({ id: z.uuid(), attachmentId: z.uuid() }).safeParse(request.params);
-    if (!customer || !params.success) throw new AppError(!customer ? 401 : 400, !customer ? "AUTHENTICATION_REQUIRED" : "VALIDATION_ERROR", "Invalid attachment request");
-    const ticket = await ticketRepository.findForCustomer(customer.organizationId, customer.id, params.data.id);
+    if (!customer || !params.success) {
+      throw new AppError(
+        !customer ? 401 : 400,
+        !customer ? "AUTHENTICATION_REQUIRED" : "VALIDATION_ERROR",
+        "Invalid attachment request",
+      );
+    }
+    const ticket = await ticketRepository.findForCustomer(
+      customer.organizationId,
+      customer.id,
+      params.data.id,
+    );
     if (!ticket) throw new AppError(404, "TICKET_NOT_FOUND", "Ticket not found");
     const { attachment, stream } = await ticketAttachmentService.get(
       customer.organizationId,
@@ -89,15 +131,15 @@ customerTicketRouter.post("/", async (request, response) => {
       params.data.attachmentId,
     );
     response.setHeader("Content-Type", attachment.contentType);
-    response.setHeader("Content-Disposition", `attachment; filename="${attachment.originalFilename.replace(/["\\]/g, "_")}"`);
+    response.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${attachment.originalFilename.replace(/["\\]/g, "_")}"`,
+    );
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.status(200);
     stream.pipe(response);
-  });
-  if (!ticket) throw new AppError(500, "TICKET_CREATION_FAILED", "Failed to create ticket");
-  void invalidateTenantAnalytics(customer.organizationId);
-  response.status(201).json({ success: true, data: { ticket } });
-});
+  },
+);
 
 customerTicketRouter.get("/:id/comments", async (request, response) => {
   const customer = (request as CustomerAccessRequest).customer;

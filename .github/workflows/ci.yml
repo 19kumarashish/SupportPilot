@@ -66,6 +66,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: TypeScript type-check
         run: pnpm --filter client exec tsc --noEmit
+      - name: Playwright TypeScript type-check
+        run: pnpm e2e:type-check
       - name: ESLint
         run: pnpm --filter client lint
       - name: Production build
@@ -129,3 +131,16 @@ jobs:
           TEST_DATABASE_URL: postgresql://supportpilot_ci:supportpilot_ci_password@localhost:5432/supportpilot_ci_test
       - name: Integration tests
         run: pnpm --filter server test:integration
+
+  terraform-validate:
+    name: Terraform validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infra/terraform
+      - name: Initialize and validate Terraform
+        working-directory: infra/terraform
+        run: terraform init -backend=false && terraform validate

@@ -77,7 +77,7 @@ const envSchema = z.object({
     });
   }
   if (values.STORAGE_DRIVER === "s3") {
-    for (const key of ["S3_BUCKET", "S3_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"] as const) {
+    for (const key of ["S3_BUCKET", "S3_REGION"] as const) {
       if (!values[key]) {
         context.addIssue({
           code: "custom",
@@ -86,6 +86,13 @@ const envSchema = z.object({
         });
       }
     }
+  }
+  if (Boolean(values.AWS_ACCESS_KEY_ID) !== Boolean(values.AWS_SECRET_ACCESS_KEY)) {
+    context.addIssue({
+      code: "custom",
+      path: ["AWS_ACCESS_KEY_ID"],
+      message: "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be configured together",
+    });
   }
   if (
     values.MALWARE_SCANNER_DRIVER === "http" &&

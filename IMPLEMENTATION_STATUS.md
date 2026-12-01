@@ -1,50 +1,49 @@
 # Implementation Status
 
-Status: **PARTIALLY COMPLETE**
+**Feature status: 100% of the current ticket-based product scope is implemented.**
+Production rollout readiness remains environment-dependent and is tracked
+separately: AWS resources must be applied, provider secrets configured,
+migrations run, and recovery procedures validated in the target account.
 
-This status is based on the current source tree and the checks run against it,
-not on the original project plan.
-
-## Verification completed
-
-The following checks passed in the current worktree:
-
-- `pnpm --filter server type-check`
-- `pnpm --filter client exec tsc --noEmit`
-- `pnpm --filter server lint` (zero errors; warnings remain)
-- `pnpm --filter client lint`
-- `pnpm --filter server test:unit` (21 tests)
-- `pnpm --filter client test` (25 tests)
-
-The server lint output still reports six warnings for unused parameters and an
-unused storage key. They do not currently fail CI, but should be cleaned up
-before declaring the repository release-ready.
+This status reflects the current source tree, including `server/src/modules/`
+and `client/app/`, rather than the older partial-status snapshot.
 
 ## Capability matrix
 
-| Area | Status | Evidence / limitation |
+| Area | Status | Current implementation |
 |---|---|---|
-| Staff authentication | Complete for current roles | Signup verification, login, refresh, logout, and `/me` exist |
-| Authorization | Partial | Admin/agent middleware and tenant-scoped repositories exist; team permissions are not persisted |
-| Tenant isolation | Implemented in current modules | Organization identifiers are applied in repository queries; broader end-to-end coverage is still needed |
-| Customers | Backend complete for current scope | Staff CRUD and customer authentication/API exist |
-| Tickets | Backend largely complete | Lifecycle, assignment, filtering, tags, categories, relations, comments, and bulk actions exist |
-| Attachments | Partial | Private local storage works; no malware scanning or object-storage adapter |
-| SLA | Partial | Deadlines are calculated in ticket responses; no configurable policy or monitor worker |
-| Notifications | Not implemented | No durable email/in-app notification worker |
-| Knowledge base | Not implemented | No article schema, API, or UI |
-| Analytics | Not implemented | No tenant-scoped analytics API or dashboard aggregation |
-| AI/RAG | Not implemented | No ingestion, embeddings, vector retrieval, citations, or grounded generation |
-| Frontend | Partial | Core staff screens exist; customer portal and several management workflows remain |
-| Deployment | Development-ready only | Docker Compose and placeholders exist; AWS assets and managed-service wiring do not |
+| Organization onboarding and staff authentication | Complete | Verified signup, refresh, logout, invitations, and staff session flows |
+| Tenant isolation | Complete for current routes | Staff and customer contexts scope repository access; customer routes derive tenant/customer IDs from authenticated tokens |
+| Ticketing and collaboration | Complete | Lifecycle, assignment, bulk operations, public replies, internal notes, attachments, and activity |
+| SLA and analytics | Complete | Persisted deadlines, breach worker, tenant analytics overview, workload, and AI/KB metrics |
+| Customer portal | Complete | Customer login, tickets, replies, attachments, KB browsing/search, AI Q&A, and handoff |
+| Knowledge base and RAG | Complete | Visibility-aware article management/search, pgvector chunks, background reindex, citations, and feedback |
+| AI assistance | Complete for current workflows | Staff draft replies and customer grounded Q&A with confidence-based ticket handoff |
+| Attachment storage/scanning | Complete for supported adapters | Private local/S3 storage, upload validation, and noop/HTTP/ClamAV scanner adapters |
+| Background processing | Complete for current jobs | BullMQ email, SLA, attachment cleanup, and KB indexing workers; email/SLA dead-letter queues |
+| Container and AWS deployment assets | Implemented | Multi-stage Dockerfiles, local Compose, ECS Fargate, ALB, RDS, ElastiCache, S3, IAM, and Secrets Manager manifests |
+| E2E and operations | Implemented | Playwright journeys, deployment instructions, and incident-response procedures |
 
-## Recommended implementation order
+## Production prerequisites
 
-1. Add persistent SLA policies and a reliable worker/notification boundary.
-2. Complete team membership and invitation management.
-3. Introduce storage and email provider interfaces with production adapters.
-4. Build the knowledge base and tenant/permission-aware search.
-5. Add pgvector ingestion/retrieval and citation-grounded AI assistance.
-6. Add analytics queries, dashboards, and end-to-end tenant-isolation tests.
-7. Add deployment manifests, secrets integration, and production migration runbooks.
+- Populate all application secret values in AWS Secrets Manager before scaling
+  ECS services above zero. Do not put secret values in `terraform.tfvars`.
+- Build and publish immutable API, migration, and client images. The client
+  image must be built with its public `NEXT_PUBLIC_API_URL`.
+- Configure the private HTTP malware-scanning endpoint, production email
+  provider, and AI provider/key. Development defaults (mock AI and noop
+  scanning) are not production controls.
+- Run the ECS migration task before the first rollout and after each compatible
+  schema change. Review migration compatibility before rolling back an image.
+- Configure a remote, encrypted Terraform state backend outside this workload
+  stack before production use.
+- Perform a backup restore and incident-response exercise in the target AWS
+  account before declaring operational readiness.
 
+## Verification commands
+
+Run the applicable checks from [AGENTS.md](AGENTS.md) and the E2E type-check
+before release. CI runs server/client checks, unit and isolated integration
+tests, E2E TypeScript validation, and Terraform formatting/validation. This
+document intentionally does not claim a deployment has been exercised in a
+specific AWS account.

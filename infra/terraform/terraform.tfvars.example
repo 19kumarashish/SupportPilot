@@ -1,0 +1,11 @@
+aws_region            = "us-east-1"
+environment           = "production"
+public_app_url        = "https://support.example.com"
+client_api_base_url   = "https://support.example.com/api/v1"
+acm_certificate_arn   = "arn:aws:acm:us-east-1:123456789012:certificate/replace-me"
+server_image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/supportpilot-server:replace-me"
+migration_image       = "123456789012.dkr.ecr.us-east-1.amazonaws.com/supportpilot-migrator:replace-me"
+client_image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/supportpilot-client:replace-me"
+malware_scanner_url   = "https://scanner.internal.example.com/scan"
+database_multi_az     = true
+service_desired_count = 0

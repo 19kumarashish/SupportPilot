@@ -43,3 +43,11 @@ server/private-uploads/
 # Secrets
 *.pem
 *.key
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!terraform.tfvars.example
+crash.log
