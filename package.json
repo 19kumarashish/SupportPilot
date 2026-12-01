@@ -12,8 +12,14 @@
     "dev": "pnpm --parallel --filter client --filter server dev",
     "dev:client": "pnpm --filter client dev",
     "dev:server": "pnpm --filter server dev",
+    "e2e": "playwright test",
+    "e2e:type-check": "pnpm --filter client exec tsc --noEmit --project ../e2e/tsconfig.json",
     "build": "pnpm --recursive build",
     "type-check": "pnpm --recursive type-check",
     "lint": "pnpm --recursive lint"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^20.19.43"
   }
 }

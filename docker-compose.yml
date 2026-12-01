@@ -1,0 +1,138 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-supportpilot}
+      POSTGRES_USER: ${POSTGRES_USER:-supportpilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-supportpilot_dev}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - supportpilot_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - supportpilot_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: migrator
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://${POSTGRES_USER:-supportpilot}:${POSTGRES_PASSWORD:-supportpilot_dev}@postgres:5432/${POSTGRES_DB:-supportpilot}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-supportpilot}:${POSTGRES_PASSWORD:-supportpilot_dev}@postgres:5432/${POSTGRES_DB:-supportpilot}
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-development-access-secret-do-not-use-outside-this-stack}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-local-development-refresh-secret-do-not-use-outside-this-stack}
+      PUBLIC_APP_URL: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      STORAGE_DRIVER: local
+      ATTACHMENT_STORAGE_PATH: /app/server/private-uploads
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      MALWARE_SCANNER_DRIVER: ${MALWARE_SCANNER_DRIVER:-noop}
+      ENABLE_ASYNC_NOTIFICATIONS: ${ENABLE_ASYNC_NOTIFICATIONS:-false}
+    ports:
+      - "${SERVER_PORT:-5000}:5000"
+    volumes:
+      - supportpilot_attachment_data:/app/server/private-uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5000/api/v1/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  worker:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: runtime
+    command: ["node", "dist/workers/index.js"]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://${POSTGRES_USER:-supportpilot}:${POSTGRES_PASSWORD:-supportpilot_dev}@postgres:5432/${POSTGRES_DB:-supportpilot}
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-development-access-secret-do-not-use-outside-this-stack}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-local-development-refresh-secret-do-not-use-outside-this-stack}
+      PUBLIC_APP_URL: http://localhost:3000
+      STORAGE_DRIVER: local
+      ATTACHMENT_STORAGE_PATH: /app/server/private-uploads
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      MALWARE_SCANNER_DRIVER: ${MALWARE_SCANNER_DRIVER:-noop}
+      ENABLE_ASYNC_NOTIFICATIONS: ${ENABLE_ASYNC_NOTIFICATIONS:-false}
+    volumes:
+      - supportpilot_attachment_data:/app/server/private-uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  client:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5000/api/v1}
+    restart: unless-stopped
+    ports:
+      - "${CLIENT_PORT:-3000}:3000"
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  supportpilot_postgres_data:
+  supportpilot_redis_data:
+  supportpilot_attachment_data:

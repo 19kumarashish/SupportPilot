@@ -1,72 +1,118 @@
 # SupportPilot
 
-AI-native, multi-tenant customer support SaaS.
+AI-assisted, multi-tenant customer support for teams and their customers.
 
-## CI
+## Architecture
 
-GitHub Actions runs server and client type-checks, lint, production builds, database URL safety unit tests, and PostgreSQL integration tests. On Ubuntu, integration tests use an ephemeral `supportpilot_ci_test` database and the existing test database URL guard; they never use a development database.
+```mermaid
+flowchart LR
+  Browser -->|HTTPS| ALB
+  ALB -->|default route| Client[Next.js client on ECS Fargate]
+  ALB -->|/api/*| API[Express API on ECS Fargate]
+  API --> RDS[(RDS PostgreSQL 16 + pgvector)]
+  API --> Redis[(ElastiCache Redis 7)]
+  API --> S3[(Private attachment bucket)]
+  Worker[BullMQ workers on ECS Fargate] --> Redis
+  Worker --> RDS
+  Worker --> Redis
+  Worker --> S3
+  API --> Secrets[Secrets Manager]
+  Worker --> Secrets
+  API --> Logs[CloudWatch Logs]
+  Worker --> Logs
+```
 
-Use Node.js 24 (`.nvmrc`) and pnpm 11.21.0.
+The API and worker run in private subnets. The public ALB terminates TLS and
+routes `/api/*` to the API health-checked at `/api/v1/health`; other paths go
+to the client. RDS, Redis, and S3 are not publicly accessible. ECS task roles
+provide S3 access without static AWS credentials.
 
-Reproduce the checks locally with:
+## Local full-stack setup
+
+Use Node.js 24 (`.nvmrc`) and pnpm 11.21.0:
 
 ```powershell
 pnpm install --frozen-lockfile
+docker compose up --build -d
+docker compose ps
+```
+
+The root [docker-compose.yml](docker-compose.yml) starts pgvector/PostgreSQL 16,
+Redis 7, a one-shot Drizzle migration, the API, worker, and client. Local-only
+fallback credentials are provided for convenience; never reuse them outside
+this development stack. To stop the stack without deleting data:
+
+```powershell
+docker compose down
+```
+
+For signup while using the containerized API, retrieve its in-memory
+development verification link from inside the API container (the endpoint is
+loopback-only):
+
+```powershell
+docker compose exec server node -e "fetch('http://127.0.0.1:5000/api/v1/auth/development/verification-link',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'admin@example.test'})}).then(async(r)=>console.log(await r.text()))"
+```
+
+The link is one-time and expires. Configure a real email provider for any
+non-development environment.
+
+## End-to-end tests
+
+Install the Playwright browser once:
+
+```powershell
+pnpm exec playwright install chromium
+```
+
+Create a separate local E2E database rather than using a production or shared
+test database. Start only the PostgreSQL service, create the database once,
+then migrate and run the suite:
+
+```powershell
+docker compose up -d postgres
+docker compose exec postgres createdb -U supportpilot supportpilot_e2e
+$env:E2E_DATABASE_URL = "postgresql://supportpilot:supportpilot_dev@127.0.0.1:5432/supportpilot_e2e"
+$env:DATABASE_URL = $env:E2E_DATABASE_URL
+pnpm --filter server db:migrate
+pnpm e2e
+pnpm e2e:type-check
+```
+
+Playwright starts the development API and client on the host so the local-only
+verification-link endpoint remains loopback-restricted. The tests use isolated
+organization slugs and should never target a production database.
+
+## AWS deployment
+
+See [deployment runbook](docs/runbooks/deployment.md) for image publishing,
+Terraform setup, Secrets Manager population, migrations, rollout, and rollback.
+The [incident-response runbook](docs/runbooks/incident-response.md) covers
+operational recovery. Terraform inputs are documented in
+`infra/terraform/terraform.tfvars.example`; secret values must be populated
+directly in Secrets Manager and must not be committed to Terraform files.
+
+## CI and local verification
+
+GitHub Actions runs server and client type-checks, lint, production builds,
+unit tests, isolated PostgreSQL integration tests, the Playwright TypeScript
+check, and Terraform format/validation.
+
+```powershell
 pnpm --filter server type-check
 pnpm --filter server lint
 pnpm --filter server build
+pnpm --filter server test:unit
 pnpm --filter client exec tsc --noEmit
 pnpm --filter client lint
-pnpm --filter client build
 pnpm --filter client test
-pnpm --filter server test:unit
+pnpm e2e:type-check
 ```
 
-## Status
+## Product scope
 
-🚧 Phase 1 — Engineering Foundation
-
-Detailed current scope and remaining work are documented in
-[PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md),
-and [ARCHITECTURE.md](ARCHITECTURE.md).
-
-Organization onboarding now supports public signup followed by email verification. The organization and its first administrator are created together only after a valid, unexpired, single-use verification token is used. Pending signup tokens are stored as hashes. Staff can sign in with the workspace slug; UUID-based login remains available for existing clients.
-
-For local development, the development email adapter keeps verification links in memory rather than writing them to logs. Retrieve a link once by posting `{"email":"admin@example.test"}` to `POST /api/v1/auth/development/verification-link` from the local machine while the API runs in development mode. The endpoint is loopback-only, and the link expires with its signup. If the API restarts or the link expires, request a replacement using `POST /api/v1/auth/organization-signup/resend-verification` with `{"organizationSlug":"your-workspace","email":"admin@example.test"}`. The resend endpoint returns the same response for eligible and ineligible signup details; a fresh link is only sent for an unexpired pending signup. Requests are throttled per source address in the current API process; production deployments should also apply shared rate limiting at the edge. Expired reservations are reclaimed only when a new signup matches their email or workspace slug. Set `PUBLIC_APP_URL` to the frontend origin used in verification links. Production HTTP email delivery uses `EMAIL_PROVIDER=http`, `EMAIL_API_URL`, `EMAIL_API_KEY`, and `EMAIL_FROM`; enable asynchronous delivery with `REDIS_URL` and `ENABLE_ASYNC_NOTIFICATIONS=true`.
-
-The onboarding endpoints are `POST /api/v1/auth/organization-signup` and `POST /api/v1/auth/verify-organization-signup`. Signup reserves the workspace slug and email only while verification is pending; existing tenant-scoped email membership rules remain unchanged.
-
-Current milestone: tenant-scoped SLA policies, persisted ticket deadlines, breach tracking, and optional BullMQ email/SLA workers are in place for the core ticket API. Each response includes SLA deadline metadata and enforced status-transition rules to prevent invalid support lifecycles.
-
-Ticket collaboration is also supported through authenticated comment and attachment APIs:
-
-- `GET` / `POST` `/api/v1/tickets/:id/comments`
-- `GET` / `POST` `/api/v1/tickets/:id/attachments`
-- `GET` `/api/v1/tickets/:id/attachments/:attachmentId/download`
-- `DELETE` `/api/v1/tickets/:id/attachments/:attachmentId` (admins only)
-
-Admin and agent accounts can read internal notes; only comments marked public are eligible for customer-facing use. Customer authentication and customer-facing ticket APIs are now implemented for listing, creation, and comments; the complete customer portal UI is not. Attachment uploads accept PDF, PNG, and JPEG files up to 10 MiB. Files are kept outside PostgreSQL in a private local directory configured by `ATTACHMENT_STORAGE_PATH`; configure a persistent, access-controlled path for deployment and do not expose it as static content. Malware scanning is not available yet, so uploaded files must be treated as untrusted.
-
-## Vision
-
-SupportPilot helps companies reduce repetitive support workload and improve resolution speed through:
-
-- AI-powered customer support
-- Organization-specific knowledge retrieval
-- RAG
-- AI agents
-- Controlled tool calling
-- Real-time conversations
-- Human handoff
-- Support analytics
-
-## Repository Structure
-
-```text
-client/           Frontend application
-server/           Backend application
-packages/         Shared packages
-docs/             Engineering documentation
-tests/            Cross-application tests
-infrastructure/  Infrastructure configuration
-.github/          CI/CD workflows
+The current implemented scope includes tenant-scoped staff and customer
+workflows, ticketing and SLA management, attachments and scanner adapters,
+knowledge-base search and pgvector-backed RAG, AI assistance/handoff, analytics,
+and BullMQ workers. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for
+the capability matrix and production prerequisites.
